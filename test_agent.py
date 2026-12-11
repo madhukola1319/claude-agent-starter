@@ -4,6 +4,7 @@ Run with:  python test_agent.py
 """
 
 import asyncio
+import os
 import tempfile
 from pathlib import Path
 
@@ -20,6 +21,11 @@ def text_of(result):
 
 
 def main():
+    # Never touch the real database: without DATABASE_URL, task_store uses a
+    # JSON file instead. (agent.py loaded .env when it was imported above.)
+    os.environ.pop("DATABASE_URL", None)
+    assert not task_store.using_database()
+
     with tempfile.TemporaryDirectory() as folder:
         # Point storage and the log at a temporary folder, not the real files.
         task_store.TASKS_FILE = Path(folder) / "tasks.json"

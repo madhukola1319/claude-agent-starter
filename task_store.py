@@ -1,75 +1,169 @@
 """Plain Python storage for the to-do list. No AI in here.
 
-The agent never touches tasks.json directly. It can only call the
+The agent never touches the stored tasks directly. It can only call the
 tools in agent.py, and those tools call these functions. Keeping this part
-plain Python means you can test it without an API key (see test_task_store.py).
+plain Python means you can test it without an API key (see test_agent.py).
+
+Where the tasks are kept:
+  - If DATABASE_URL is set (in .env), in a Postgres table: agent.tasks.
+    "agent" is a schema, a separate set of tables inside the database, so the
+    to-do list never mixes with other apps that share the database (such as
+    flask-hello, whose tables live in the default "public" schema).
+  - Otherwise, in tasks.json next to this file. The tests use this.
 """
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
 TASKS_FILE = Path(__file__).with_name("tasks.json")
 
 
-def load_tasks(path=None):
-    path = path or TASKS_FILE
-    if not path.exists():
+def using_database():
+    return bool(os.environ.get("DATABASE_URL"))
+
+
+# --- Postgres ---------------------------------------------------------------
+
+_table_ready = False
+
+CREATE_TABLE = """
+CREATE SCHEMA IF NOT EXISTS agent;
+CREATE TABLE IF NOT EXISTS agent.tasks (
+    id         serial PRIMARY KEY,
+    title      text NOT NULL,
+    due        date,
+    done       boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+"""
+
+
+def _connect():
+    """Open a connection, creating the schema and table the first time."""
+    import psycopg  # only needed when a database is in use
+    from psycopg.rows import dict_row
+
+    global _table_ready
+    conn = psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+    if not _table_ready:
+        conn.execute(CREATE_TABLE)
+        conn.commit()
+        _table_ready = True
+    return conn
+
+
+def _as_task(row):
+    """A database row as the same dict shape the JSON file uses."""
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "due": row["due"].isoformat() if row["due"] else None,
+        "done": row["done"],
+    }
+
+
+def _db_run(sql, params=()):
+    """Run one statement in its own transaction and return the rows as tasks."""
+    with _connect() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [_as_task(row) for row in rows]
+
+
+# --- tasks.json ---------------------------------------------------------------
+
+def _load_file():
+    if not TASKS_FILE.exists():
         return []
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(TASKS_FILE.read_text(encoding="utf-8"))
 
 
-def save_tasks(tasks, path=None):
-    path = path or TASKS_FILE
-    path.write_text(json.dumps(tasks, indent=2), encoding="utf-8")
+def _save_file(tasks):
+    TASKS_FILE.write_text(json.dumps(tasks, indent=2), encoding="utf-8")
 
 
-def add_task(title, due=None, path=None):
+# --- What the tools call ------------------------------------------------------
+
+def load_tasks():
+    """Every task, in the order they were added."""
+    if using_database():
+        return _db_run("SELECT id, title, due, done FROM agent.tasks ORDER BY id")
+    return _load_file()
+
+
+def add_task(title, due=None):
     """Add a task and return it. `due` must be YYYY-MM-DD or None."""
     title = title.strip()
     if not title:
         raise ValueError("The task needs a title.")
     if due:
         date.fromisoformat(due)  # raises ValueError if it isn't YYYY-MM-DD
-    tasks = load_tasks(path)
+    due = due or None
+
+    if using_database():
+        return _db_run(
+            "INSERT INTO agent.tasks (title, due) VALUES (%s, %s) "
+            "RETURNING id, title, due, done",
+            (title, due),
+        )[0]
+
+    tasks = _load_file()
     task = {
         "id": max((t["id"] for t in tasks), default=0) + 1,
         "title": title,
-        "due": due or None,
+        "due": due,
         "done": False,
     }
     tasks.append(task)
-    save_tasks(tasks, path)
+    _save_file(tasks)
     return task
 
 
-def complete_task(task_id, path=None):
+def complete_task(task_id):
     """Mark a task done and return it. Raises KeyError if there's no such task."""
-    tasks = load_tasks(path)
-    for task in tasks:
-        if task["id"] == task_id:
-            task["done"] = True
-            save_tasks(tasks, path)
-            return task
+    if using_database():
+        rows = _db_run(
+            "UPDATE agent.tasks SET done = true WHERE id = %s "
+            "RETURNING id, title, due, done",
+            (task_id,),
+        )
+        if rows:
+            return rows[0]
+    else:
+        tasks = _load_file()
+        for task in tasks:
+            if task["id"] == task_id:
+                task["done"] = True
+                _save_file(tasks)
+                return task
     raise KeyError(f"There is no task number {task_id}.")
 
 
-def delete_task(task_id, path=None):
+def delete_task(task_id):
     """Remove a task and return it. Raises KeyError if there's no such task."""
-    tasks = load_tasks(path)
-    for task in tasks:
-        if task["id"] == task_id:
-            tasks.remove(task)
-            save_tasks(tasks, path)
-            return task
+    if using_database():
+        rows = _db_run(
+            "DELETE FROM agent.tasks WHERE id = %s RETURNING id, title, due, done",
+            (task_id,),
+        )
+        if rows:
+            return rows[0]
+    else:
+        tasks = _load_file()
+        for task in tasks:
+            if task["id"] == task_id:
+                tasks.remove(task)
+                _save_file(tasks)
+                return task
     raise KeyError(f"There is no task number {task_id}.")
 
 
-def due_soon(days=3, today=None, path=None):
+def due_soon(days=3, today=None):
     """Return unfinished tasks that are overdue or due within `days` days."""
     today = today or date.today()
     soon = []
-    for task in load_tasks(path):
+    for task in load_tasks():
         if task["done"] or not task["due"]:
             continue
         if (date.fromisoformat(task["due"]) - today).days <= days:

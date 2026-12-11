@@ -39,8 +39,8 @@ is labelled in [agent.py](agent.py):
 | **Loop** | Think, use a tool, read the result, repeat until done | Supplied by the SDK |
 | **Guardrails** | Limits on what it may do and spend | `tools=[]`, the `guard_and_log` hook, `max_turns`, `max_budget_usd` |
 
-The tools are plain Python functions. The model never touches `tasks.json`
-itself; it can only ask your code to run one of its tools. That split
+The tools are plain Python functions. The model never touches the stored
+tasks itself; it can only ask your code to run one of its tools. That split
 matters: **the AI decides, your code acts.** You stay in control of what
 "acting" means.
 
@@ -109,6 +109,19 @@ copy .env.example .env
 Open `.env` and put your key after `ANTHROPIC_API_KEY=`. Never commit `.env`;
 `.gitignore` already keeps it out of git.
 
+### Where the to-do list is stored
+
+- **With `DATABASE_URL` set** in `.env`, tasks go in a Postgres table,
+  `agent.tasks`. `agent` is a *schema*: a separate set of tables inside the
+  database, so the to-do list can share a database with another app (such as
+  a Flask site, whose tables are in the default `public` schema) without
+  mixing with its data. The schema and table are created the first time the
+  agent runs.
+- **Without it**, tasks go in `tasks.json` next to the code.
+
+`test_agent.py` always uses a temporary JSON file, so the tests never change
+real data.
+
 ## Run
 
 ```powershell
@@ -116,9 +129,9 @@ python agent.py        # chat with the agent; type quit to stop
 python test_agent.py   # check the tools and guardrail (no API key needed)
 ```
 
-Two files appear while it runs. Neither is committed:
+These files may appear while it runs. Neither is committed:
 
-- `tasks.json` holds your to-do list.
+- `tasks.json` holds your to-do list when no database is set.
 - `agent_log.txt` lists every tool call the agent made, so you can see
   what it did.
 
