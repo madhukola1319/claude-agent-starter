@@ -7,7 +7,8 @@ tools to call. Run it with:  python agent.py
 The four parts of an agent, as they appear in this file:
   1. A model (the brain)              -> MODEL
   2. Instructions (its job)           -> SYSTEM_PROMPT
-  3. Tools (what it can do)           -> add_task, list_tasks, complete_task
+  3. Tools (what it can do)           -> add_task, list_tasks, complete_task,
+                                         delete_task
   4. Guardrails (what it may not do)  -> tools=[], guard_and_log, limits
 The SDK supplies the fifth part, the loop: think -> call a tool -> read the
 result -> think again, until the job is done.
@@ -45,7 +46,9 @@ MODEL = "claude-haiku-5-5"
 SYSTEM_PROMPT = f"""You are a friendly to-do list assistant.
 Today is {date.today():%A %d %B %Y} ({date.today().isoformat()}).
 
-- Use your tools to add, list and complete tasks. Never invent tasks.
+- Use your tools to add, list, complete and delete tasks. Never invent tasks.
+- Deleting can't be undone. Only delete when the user clearly asks to remove
+  a task (finishing a task means completing it, not deleting it).
 - Turn dates like "tomorrow" or "next Monday" into YYYY-MM-DD for the due date.
 - If the user's request is unclear (for example, which task they finished),
   list the tasks and ask, rather than guessing.
@@ -97,20 +100,34 @@ async def complete_task(args: dict[str, Any]) -> dict[str, Any]:
     return reply(f"Marked task {task['id']} as done: {task['title']}")
 
 
+@tool("delete_task", "Remove a task from the list for good, by its number.", {"task_id": int})
+async def delete_task(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        task = task_store.delete_task(int(args["task_id"]))
+    except KeyError as error:
+        return reply(str(error.args[0]), is_error=True)
+    return reply(f"Deleted task {task['id']}: {task['title']}")
+
+
 # The tools are grouped into a small "MCP server" that runs inside this
 # program. MCP (Model Context Protocol) is the standard way to plug tools
 # into AI agents. Inside the agent each tool is called mcp__<server>__<tool>.
 task_server = create_sdk_mcp_server(
     name="tasks",
     version="1.0.0",
-    tools=[add_task, list_tasks, complete_task],
+    tools=[add_task, list_tasks, complete_task, delete_task],
 )
-OUR_TOOLS = ["mcp__tasks__add_task", "mcp__tasks__list_tasks", "mcp__tasks__complete_task"]
+OUR_TOOLS = [
+    "mcp__tasks__add_task",
+    "mcp__tasks__list_tasks",
+    "mcp__tasks__complete_task",
+    "mcp__tasks__delete_task",
+]
 
 
 # 4. Guardrails. A "hook" is your own code that runs before every tool call.
 #    This one writes each call to agent_log.txt (so you can see what the
-#    agent did) and refuses anything that isn't one of our three tools.
+#    agent did) and refuses anything that isn't one of our own tools.
 
 LOG_FILE = task_store.TASKS_FILE.with_name("agent_log.txt")
 

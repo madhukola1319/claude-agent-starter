@@ -1,6 +1,6 @@
 """Plain Python storage for the to-do list. No AI in here.
 
-The agent never touches tasks.json directly. It can only call the three
+The agent never touches tasks.json directly. It can only call the
 tools in agent.py, and those tools call these functions. Keeping this part
 plain Python means you can test it without an API key (see test_task_store.py).
 """
@@ -49,6 +49,17 @@ def complete_task(task_id, path=None):
     for task in tasks:
         if task["id"] == task_id:
             task["done"] = True
+            save_tasks(tasks, path)
+            return task
+    raise KeyError(f"There is no task number {task_id}.")
+
+
+def delete_task(task_id, path=None):
+    """Remove a task and return it. Raises KeyError if there's no such task."""
+    tasks = load_tasks(path)
+    for task in tasks:
+        if task["id"] == task_id:
+            tasks.remove(task)
             save_tasks(tasks, path)
             return task
     raise KeyError(f"There is no task number {task_id}.")

@@ -35,12 +35,12 @@ is labelled in [agent.py](agent.py):
 |---|---|---|
 | **Model** | The "brain" that reads, reasons and decides | `MODEL = "claude-haiku-5-5"` |
 | **Instructions** | Its job description and rules | `SYSTEM_PROMPT` |
-| **Tools** | Actions it can take in the real world | `add_task`, `list_tasks`, `complete_task` |
+| **Tools** | Actions it can take in the real world | `add_task`, `list_tasks`, `complete_task`, `delete_task` |
 | **Loop** | Think, use a tool, read the result, repeat until done | Supplied by the SDK |
 | **Guardrails** | Limits on what it may do and spend | `tools=[]`, the `guard_and_log` hook, `max_turns`, `max_budget_usd` |
 
 The tools are plain Python functions. The model never touches `tasks.json`
-itself; it can only ask your code to run one of the three tools. That split
+itself; it can only ask your code to run one of its tools. That split
 matters: **the AI decides, your code acts.** You stay in control of what
 "acting" means.
 
@@ -130,17 +130,15 @@ Two files appear while it runs. Neither is committed:
   well under one cent. For harder jobs you can change `MODEL` to a Sonnet
   or Opus model, which are more capable but cost more.
 - **Safety:** the agent has no access to files, the shell or the web. The
-  `guard_and_log` hook also refuses any tool that isn't one of its three
+  `guard_and_log` hook also refuses any tool that isn't one of its own
   tools. If you add powerful tools, add matching guardrails.
 
 ## Ideas to try next
 
-1. Add a `delete_task` tool. You need a new function, a new `@tool`, and its
-   name in `OUR_TOOLS`.
-2. Add a `due_soon` tool that lists tasks due in the next 3 days.
-3. Change `SYSTEM_PROMPT` so the agent replies like a pirate, and watch the
+1. Add a `due_soon` tool that lists tasks due in the next 3 days.
+2. Change `SYSTEM_PROMPT` so the agent replies like a pirate, and watch the
    tools still work.
-4. Remove `add_task` from `allowed_tools` and see how the agent reacts when
+3. Remove `add_task` from `allowed_tools` and see how the agent reacts when
    it isn't allowed to add tasks.
 
 ## Files

@@ -49,6 +49,12 @@ def main():
         missing = run(agent.complete_task.handler({"task_id": 99}))
         assert missing.get("is_error") is True and "99" in text_of(missing)
 
+        deleted = run(agent.delete_task.handler({"task_id": 1}))
+        assert text_of(deleted) == "Deleted task 1: Pay rent", deleted
+        assert text_of(run(agent.list_tasks.handler({}))) == "2. [x] Buy milk"
+        gone = run(agent.delete_task.handler({"task_id": 1}))
+        assert gone.get("is_error") is True and "1" in text_of(gone)
+
         # Guardrail: our tools are allowed, anything else is denied, all logged
         allowed = run(agent.guard_and_log({"tool_name": "mcp__tasks__list_tasks", "tool_input": {}}, "id1", None))
         assert allowed == {}
