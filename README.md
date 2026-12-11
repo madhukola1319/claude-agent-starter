@@ -35,7 +35,7 @@ is labelled in [agent.py](agent.py):
 |---|---|---|
 | **Model** | The "brain" that reads, reasons and decides | `MODEL = "claude-haiku-5-5"` |
 | **Instructions** | Its job description and rules | `SYSTEM_PROMPT` |
-| **Tools** | Actions it can take in the real world | `add_task`, `list_tasks`, `complete_task`, `delete_task` |
+| **Tools** | Actions it can take in the real world | `add_task`, `list_tasks`, `complete_task`, `delete_task`, `due_soon` |
 | **Loop** | Think, use a tool, read the result, repeat until done | Supplied by the SDK |
 | **Guardrails** | Limits on what it may do and spend | `tools=[]`, the `guard_and_log` hook, `max_turns`, `max_budget_usd` |
 
@@ -135,10 +135,9 @@ Two files appear while it runs. Neither is committed:
 
 ## Ideas to try next
 
-1. Add a `due_soon` tool that lists tasks due in the next 3 days.
-2. Change `SYSTEM_PROMPT` so the agent replies like a pirate, and watch the
+1. Change `SYSTEM_PROMPT` so the agent replies like a pirate, and watch the
    tools still work.
-3. Remove `add_task` from `allowed_tools` and see how the agent reacts when
+2. Remove `add_task` from `allowed_tools` and see how the agent reacts when
    it isn't allowed to add tasks.
 
 ## Files

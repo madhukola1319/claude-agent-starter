@@ -8,7 +8,7 @@ The four parts of an agent, as they appear in this file:
   1. A model (the brain)              -> MODEL
   2. Instructions (its job)           -> SYSTEM_PROMPT
   3. Tools (what it can do)           -> add_task, list_tasks, complete_task,
-                                         delete_task
+                                         delete_task, due_soon
   4. Guardrails (what it may not do)  -> tools=[], guard_and_log, limits
 The SDK supplies the fifth part, the loop: think -> call a tool -> read the
 result -> think again, until the job is done.
@@ -47,6 +47,8 @@ SYSTEM_PROMPT = f"""You are a friendly to-do list assistant.
 Today is {date.today():%A %d %B %Y} ({date.today().isoformat()}).
 
 - Use your tools to add, list, complete and delete tasks. Never invent tasks.
+- For questions like "what's due this week?" use due_soon, with the number
+  of days that matches the question.
 - Deleting can't be undone. Only delete when the user clearly asks to remove
   a task (finishing a task means completing it, not deleting it).
 - Turn dates like "tomorrow" or "next Monday" into YYYY-MM-DD for the due date.
@@ -109,19 +111,40 @@ async def delete_task(args: dict[str, Any]) -> dict[str, Any]:
     return reply(f"Deleted task {task['id']}: {task['title']}")
 
 
+@tool(
+    "due_soon",
+    "Show unfinished tasks that are overdue or due within the next few days.",
+    {
+        "type": "object",
+        "properties": {
+            "days": {"type": "integer", "description": "How many days ahead to look (default 3)"},
+        },
+    },
+)
+async def due_soon(args: dict[str, Any]) -> dict[str, Any]:
+    days = int(args.get("days", 3))
+    if days < 0:
+        return reply("The number of days can't be negative.", is_error=True)
+    tasks = task_store.due_soon(days)
+    if not tasks:
+        return reply(f"Nothing is overdue or due in the next {days} day(s).")
+    return reply(task_store.describe(tasks))
+
+
 # The tools are grouped into a small "MCP server" that runs inside this
 # program. MCP (Model Context Protocol) is the standard way to plug tools
 # into AI agents. Inside the agent each tool is called mcp__<server>__<tool>.
 task_server = create_sdk_mcp_server(
     name="tasks",
     version="1.0.0",
-    tools=[add_task, list_tasks, complete_task, delete_task],
+    tools=[add_task, list_tasks, complete_task, delete_task, due_soon],
 )
 OUR_TOOLS = [
     "mcp__tasks__add_task",
     "mcp__tasks__list_tasks",
     "mcp__tasks__complete_task",
     "mcp__tasks__delete_task",
+    "mcp__tasks__due_soon",
 ]
 
 

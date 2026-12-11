@@ -65,6 +65,18 @@ def delete_task(task_id, path=None):
     raise KeyError(f"There is no task number {task_id}.")
 
 
+def due_soon(days=3, today=None, path=None):
+    """Return unfinished tasks that are overdue or due within `days` days."""
+    today = today or date.today()
+    soon = []
+    for task in load_tasks(path):
+        if task["done"] or not task["due"]:
+            continue
+        if (date.fromisoformat(task["due"]) - today).days <= days:
+            soon.append(task)
+    return sorted(soon, key=lambda t: t["due"])
+
+
 def describe(tasks):
     """Turn tasks into short text lines that the model can read."""
     if not tasks:

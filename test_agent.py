@@ -55,6 +55,22 @@ def main():
         gone = run(agent.delete_task.handler({"task_id": 1}))
         assert gone.get("is_error") is True and "1" in text_of(gone)
 
+        # due_soon: overdue and near tasks count; far, undated and done ones don't
+        from datetime import date, timedelta
+        today = date.today()
+        for title, offset in [("Overdue", -2), ("Today", 0), ("In 3 days", 3), ("In 10 days", 10)]:
+            task_store.add_task(title, (today + timedelta(days=offset)).isoformat())
+        task_store.add_task("No date")
+        soon = [t["title"] for t in task_store.due_soon(3)]
+        assert soon == ["Overdue", "Today", "In 3 days"], soon
+        assert "In 10 days" in text_of(run(agent.due_soon.handler({"days": 14})))
+        for task in task_store.due_soon(3):
+            task_store.complete_task(task["id"])
+        nothing = text_of(run(agent.due_soon.handler({})))
+        assert nothing == "Nothing is overdue or due in the next 3 day(s).", nothing
+        negative = run(agent.due_soon.handler({"days": -1}))
+        assert negative.get("is_error") is True
+
         # Guardrail: our tools are allowed, anything else is denied, all logged
         allowed = run(agent.guard_and_log({"tool_name": "mcp__tasks__list_tasks", "tool_input": {}}, "id1", None))
         assert allowed == {}
