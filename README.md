@@ -1,0 +1,152 @@
+# Claude Agent Starter: a to-do list agent
+
+A small, complete example of a **custom AI agent** built with the
+[Claude Agent SDK for Python](https://github.com/anthropics/claude-agent-sdk-python).
+
+You manage a to-do list in plain English:
+
+```
+You: remind me to pay rent on Friday and buy milk
+   (using add_task {'title': 'Pay rent', 'due': '2026-12-18'})
+   (using add_task {'title': 'Buy milk'})
+Agent: Done! I've added "Pay rent" (due Friday 18 December) and "Buy milk".
+
+You: I bought the milk
+   (using list_tasks {})
+   (using complete_task {'task_id': 2})
+Agent: Nice, "Buy milk" is ticked off. Just the rent left.
+```
+
+*(An illustration of the flow. The wording you get will vary.)*
+
+Nobody wrote code that says "if the message mentions Friday, work out the date"
+or "if they say they bought something, find the matching task". The agent
+works out which tools to use, and in what order, by itself. That is what
+makes it an agent and not a script.
+
+---
+
+## 1. What a custom agent needs
+
+Every agent, in any framework, is built from the same five parts. Each one
+is labelled in [agent.py](agent.py):
+
+| Part | What it is | In this project |
+|---|---|---|
+| **Model** | The "brain" that reads, reasons and decides | `MODEL = "claude-haiku-5-5"` |
+| **Instructions** | Its job description and rules | `SYSTEM_PROMPT` |
+| **Tools** | Actions it can take in the real world | `add_task`, `list_tasks`, `complete_task` |
+| **Loop** | Think, use a tool, read the result, repeat until done | Supplied by the SDK |
+| **Guardrails** | Limits on what it may do and spend | `tools=[]`, the `guard_and_log` hook, `max_turns`, `max_budget_usd` |
+
+The tools are plain Python functions. The model never touches `tasks.json`
+itself; it can only ask your code to run one of the three tools. That split
+matters: **the AI decides, your code acts.** You stay in control of what
+"acting" means.
+
+### Is an agent the right tool?
+
+An agent is worth it when the task is:
+
+- **Hard to script in advance.** People phrase things in many ways, or the
+  steps depend on what earlier steps found.
+- **Worth the cost.** Each request is several model calls, so it is slower
+  and costs more than a normal function.
+- **Safe to get slightly wrong.** You can check or undo the result. Ticking
+  the wrong task is easy to fix; sending money is not.
+
+If a fixed `if/else` would do the job, write the `if/else`.
+
+---
+
+## 2. Where this fits in the AI landscape
+
+AI applications have moved through roughly four levels:
+
+1. **Chatbot.** You ask, it answers with text. It can't *do* anything.
+2. **Assistant with tools** (often called function calling). The model can
+   ask your code to run one function, such as "get the weather".
+3. **Agent.** The model runs in a loop, choosing tool after tool until the
+   goal is reached. *This project is here.*
+4. **Multi-agent systems.** Several agents split up a big job, for example
+   one researches, one writes and one reviews.
+
+There are three ways to build on Claude. They differ in how much is done for you:
+
+| Option | You write | Good for |
+|---|---|---|
+| **Claude API** (`anthropic` package) | Everything, including the loop | Single questions and fully custom setups |
+| **Claude Agent SDK** (this project) | Tools, instructions and settings; the loop comes ready-made | Agents that run on your own computer or server |
+| **Claude Managed Agents** | Configuration only; Anthropic hosts the agent | Long-running or scheduled agents |
+
+The Agent SDK runs the same engine as **Claude Code**, Anthropic's coding
+agent. That's why it also comes with built-in tools for files, the shell and
+the web. This project switches them off (`tools=[]`) because a to-do agent
+doesn't need them.
+
+The tools are packaged as an **MCP server**. MCP (Model Context Protocol) is
+an open standard for connecting tools to AI agents, so the same tool server
+can be reused by other agents and apps.
+
+Other companies offer similar agent frameworks, but the five parts in the
+table above are the same everywhere.
+
+---
+
+## Setup (Windows PowerShell)
+
+You need Python 3.10 or newer and a Claude API key from the
+[Claude Console](https://platform.claude.com/). Using the API is paid per
+use and billed separately from a claude.ai subscription.
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+Open `.env` and put your key after `ANTHROPIC_API_KEY=`. Never commit `.env`;
+`.gitignore` already keeps it out of git.
+
+## Run
+
+```powershell
+python agent.py        # chat with the agent; type quit to stop
+python test_agent.py   # check the tools and guardrail (no API key needed)
+```
+
+Two files appear while it runs. Neither is committed:
+
+- `tasks.json` holds your to-do list.
+- `agent_log.txt` lists every tool call the agent made, so you can see
+  what it did.
+
+## Cost and safety
+
+- **Cost:** each request shows its number of steps and its cost.
+  `max_budget_usd=0.50` stops any single request from costing more than 50
+  cents. The agent uses Haiku, the cheapest model, so most requests cost
+  well under one cent. For harder jobs you can change `MODEL` to a Sonnet
+  or Opus model, which are more capable but cost more.
+- **Safety:** the agent has no access to files, the shell or the web. The
+  `guard_and_log` hook also refuses any tool that isn't one of its three
+  tools. If you add powerful tools, add matching guardrails.
+
+## Ideas to try next
+
+1. Add a `delete_task` tool. You need a new function, a new `@tool`, and its
+   name in `OUR_TOOLS`.
+2. Add a `due_soon` tool that lists tasks due in the next 3 days.
+3. Change `SYSTEM_PROMPT` so the agent replies like a pirate, and watch the
+   tools still work.
+4. Remove `add_task` from `allowed_tools` and see how the agent reacts when
+   it isn't allowed to add tasks.
+
+## Files
+
+| File | What it does |
+|---|---|
+| [agent.py](agent.py) | The agent: model, instructions, tools, guardrails, chat loop |
+| [task_store.py](task_store.py) | Plain Python that saves the list. No AI in here |
+| [test_agent.py](test_agent.py) | Tests for the tools and guardrail, without calling Claude |

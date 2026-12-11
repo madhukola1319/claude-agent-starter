@@ -1,0 +1,11 @@
+# Secrets
+.env
+
+# Your own data
+tasks.json
+agent_log.txt
+
+# Python
+.venv/
+__pycache__/
+*.pyc
