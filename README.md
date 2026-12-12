@@ -125,9 +125,16 @@ real data.
 ## Run
 
 ```powershell
-python agent.py        # chat with the agent; type quit to stop
+python agent.py        # chat with the agent in the terminal; type quit to stop
+python web.py          # or chat in your browser at http://127.0.0.1:5001
 python test_agent.py   # check the tools and guardrail (no API key needed)
+python test_web.py     # check the chat page (no API key needed)
 ```
+
+The browser version is the same agent with a chat window. It shows the
+tools each reply used and what it cost, and **New chat** starts a fresh
+conversation (your tasks stay). It only listens on `127.0.0.1`, so other
+computers can't reach it. Stop it with Ctrl+C.
 
 These files may appear while it runs. Neither is committed:
 
@@ -158,5 +165,8 @@ These files may appear while it runs. Neither is committed:
 | File | What it does |
 |---|---|
 | [agent.py](agent.py) | The agent: model, instructions, tools, guardrails, chat loop |
+| [web.py](web.py) | The chat page: a small Flask app around the same agent |
+| [templates/chat.html](templates/chat.html) | The chat window itself (HTML, CSS and a little JavaScript) |
+| [test_web.py](test_web.py) | Tests for the chat page, without calling Claude |
 | [task_store.py](task_store.py) | Plain Python that saves the list. No AI in here |
 | [test_agent.py](test_agent.py) | Tests for the tools and guardrail, without calling Claude |

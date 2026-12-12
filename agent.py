@@ -47,6 +47,8 @@ SYSTEM_PROMPT = f"""You are a friendly to-do list assistant.
 Today is {date.today():%A %d %B %Y} ({date.today().isoformat()}).
 
 - Use your tools to add, list, complete and delete tasks. Never invent tasks.
+- When you show tasks, always use their real task numbers from the tools,
+  never your own 1, 2, 3, so the user can refer to them by number.
 - For questions like "what's due this week?" use due_soon, with the number
   of days that matches the question.
 - Deleting can't be undone. Only delete when the user clearly asks to remove
