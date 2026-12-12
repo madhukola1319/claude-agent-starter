@@ -36,7 +36,12 @@ class FakeInbox:
 
     def uid(self, command, uid, *args):
         if command == "search":
-            return "OK", [" ".join(u for u in self.messages if u not in self.read).encode()]
+            assert args[0:2] == ("UNSEEN", "FROM")
+            wanted = args[2].strip('"')
+            return "OK", [" ".join(
+                u for u, m in self.messages.items()
+                if u not in self.read and wanted in str(m["From"]).lower()
+            ).encode()]
         if command == "fetch":
             assert "PEEK" in args[0]  # looking must not mark it as read
             raw = self.messages[uid].as_bytes()
@@ -100,19 +105,51 @@ def check_flow():
     watcher.ask_agent = fake_agent
     watcher.open_inbox = lambda address, password: inbox
 
-    assert watcher.check_inbox() == 1
+    assert watcher.check_inbox() == (1, 1)
     assert asked == [("Add", "Please add a task"), ("Chat", "Lunch?"), ("Broken", "Hello")], asked
     assert inbox.read == {"1", "2", "6"}  # ignored and failed emails stay unread
 
     # Later checks only retry the broken one, and then give up on it
+    # (forgetting what's only in memory, as a restart would)
+    results = []
     for _ in range(4):
-        assert watcher.check_inbox() == 0
+        watcher.ignored.clear()
+        results.append(watcher.check_inbox())
+    assert results == [(0, 1), (0, 1), (0, 0), (0, 0)], results
     assert [subject for subject, _ in asked].count("Broken") == watcher.MAX_ATTEMPTS
     assert len(asked) == 2 + watcher.MAX_ATTEMPTS
 
     # Even if an email is marked unread again, its task isn't added twice
     inbox.read.discard("1")
-    assert watcher.check_inbox() == 0 and "1" in inbox.read
+    assert watcher.check_inbox() == (0, 0) and "1" in inbox.read
+
+
+def check_chat():
+    list_text = lambda: asyncio.run(watcher.agent.list_tasks.handler({}))["content"][0]["text"]
+    calls = []
+
+    def result(value):
+        def fake():
+            calls.append(value)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        watcher.check_inbox = fake
+        watcher._last_chat_check = None
+
+    result((2, 0))
+    assert list_text().startswith("Note: 2 new task(s) were just added from email.")
+    assert list_text() == "The list is empty." and len(calls) == 1  # at most one check a minute
+    result((0, 0))
+    assert list_text() == "The list is empty."
+    result(None)
+    assert "another program" in list_text()
+    result(OSError("secret detail"))  # the list still works, without the details
+    text = list_text()
+    assert "couldn't be checked" in text and "The list is empty." in text and "secret" not in text
+    result((1, 1))
+    due = asyncio.run(watcher.agent.due_soon.handler({}))["content"][0]["text"]
+    assert "1 new task(s)" in due and "1 email(s) couldn't be read" in due and "Nothing is overdue" in due
 
 
 def main():
@@ -127,6 +164,7 @@ def main():
         check_senders()
         check_guard()
         check_flow()
+        check_chat()
 
         os.environ["EMAIL_ALLOWED_SENDERS"] = ""
         try:

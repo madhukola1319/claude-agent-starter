@@ -144,24 +144,28 @@ These files may appear while it runs. Neither is committed:
 
 ## Add tasks by email
 
-`email_watcher.py` checks a Gmail inbox every 2 minutes. When an approved
-sender asks for a task, it adds it to the list and marks the email as read.
-Emails that are already read are skipped.
+Ask the agent what's on your list or what's due, and it checks a Gmail inbox
+first (at most once a minute). When an approved sender has asked for a task, it's
+added to the list and the email is marked as read. Emails that are already read
+are skipped. Without `EMAIL_ADDRESS` in `.env`, nothing is checked.
 
 1. Use a separate Gmail account, with 2-Step Verification turned on.
 2. Create an [app password](https://myaccount.google.com/apppasswords) for it.
 3. Fill in `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD` and `EMAIL_ALLOWED_SENDERS`
    in `.env`.
 
+You can also check without asking the agent:
+
 ```powershell
-python email_watcher.py          # keep checking; stop it with Ctrl+C
+python email_watcher.py          # check every 2 minutes; stop it with Ctrl+C
 python email_watcher.py --once   # check once and stop
 python test_email.py             # offline tests (no password or API key needed)
 ```
 
 Anyone can send an email, so only approved senders are read, and only when
 Gmail confirms the email really came from them. The agent that reads emails can
-add tasks (at most 5 per email) but can't see, complete or delete any.
+add tasks (at most 5 per email) but can't see, complete or delete any. The chat
+agent is told how many tasks were added, but never sees the emails.
 
 ## Put the chat page on Render
 
@@ -181,6 +185,7 @@ and these environment variables:
 | `APP_PASSWORD` | A password of your choice. The page asks for it before anything else |
 | `SECRET_KEY` | Any long random text. It signs the login cookie |
 | `DATABASE_URL` | Optional. Your Postgres database's URL; without it, tasks go in a file that Render wipes on every restart |
+| `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD`, `EMAIL_ALLOWED_SENDERS` | Optional. See "Add tasks by email" above |
 
 `web.py` refuses to start on Render without `APP_PASSWORD`, because
 otherwise anyone who found the address could use your API credit.

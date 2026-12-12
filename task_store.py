@@ -12,6 +12,7 @@ Where the tasks are kept:
   - Otherwise, in tasks.json next to this file. The tests use this.
 """
 
+import contextlib
 import json
 import os
 from datetime import date
@@ -188,6 +189,27 @@ def _emails_file():
 def _load_email_ids():
     path = _emails_file()
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+@contextlib.contextmanager
+def email_lock():
+    """Let only one program read the inbox at a time. Gives True if it's our turn.
+
+    Your PC and Render share the inbox and the list, so without this both could
+    pick up the same email and add its task twice. The database holds the lock
+    and frees it by itself if the program crashes.
+    """
+    if not using_database():
+        yield True
+        return
+    conn = _connect()
+    try:
+        # The number is arbitrary; it just has to be the same everywhere.
+        row = conn.execute("SELECT pg_try_advisory_lock(5001993) AS ours").fetchone()
+        conn.commit()
+        yield row["ours"]
+    finally:
+        conn.close()
 
 
 def email_seen(email_id):

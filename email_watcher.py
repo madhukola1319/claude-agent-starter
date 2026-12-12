@@ -3,6 +3,9 @@
 Run with:  python email_watcher.py          checks every 2 minutes (Ctrl+C stops)
            python email_watcher.py --once   checks once and stops
 
+You don't have to run it, though: the chat agent also checks the inbox, through
+check_for_chat() below, whenever you ask what's on your list.
+
 Plain Python does everything that doesn't need judgement: signing in, finding
 unread emails and checking who sent them. The agent only decides whether an
 email asks for a task, and the only thing it can do about it is add one.
@@ -25,6 +28,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from email.utils import getaddresses
@@ -47,7 +51,9 @@ MAX_EMAILS_PER_CHECK = 20
 MAX_TASKS_PER_EMAIL = 5
 MAX_BODY_LENGTH = 5000      # characters of an email the agent sees
 MAX_DOWNLOAD = 1_000_000    # bytes of an email to download (skips big attachments)
-MAX_ATTEMPTS = 3            # then give up on an email until the next restart
+MAX_ATTEMPTS = 3            # then give up on an email (it stays unread)
+CHAT_CHECK_GAP = 60         # seconds between checks made from the chat
+CHAT_CHECK_LIMIT = 60       # seconds the chat waits before showing the list anyway
 
 ADD_TASK = "mcp__tasks__add_task"
 
@@ -253,11 +259,21 @@ def fetch(inbox, uid, what):
 
 
 ignored = set()   # unread emails already turned down, so each is logged once
-attempts = {}     # how many times each email has failed
+show_subjects = False  # only the watcher prints subjects, not the chat or Render
+
+
+def note_failure(email_id):
+    """Count a failed try. Kept with the handled emails, so restarts don't reset it."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        if not task_store.email_seen(f"{email_id}:failed{attempt}"):
+            task_store.remember_email(f"{email_id}:failed{attempt}")
+            return attempt
+    return MAX_ATTEMPTS
 
 
 def handle(inbox, uid, senders):
-    """Deal with one unread email. Returns the number of tasks added."""
+    """Deal with one unread email. Returns the number of tasks added, or None
+    if the agent couldn't deal with it."""
     headers = fetch(inbox, uid, "HEADER")
     if headers is None:
         return 0
@@ -272,57 +288,133 @@ def handle(inbox, uid, senders):
         return 0
 
     email_id = id_of(headers)
+    if task_store.email_seen(f"{email_id}:failed{MAX_ATTEMPTS}"):
+        ignored.add(uid)
+        log("Skipped an email that failed too many times. It's still unread.")
+        return 0
     added = 0
     if not task_store.email_seen(email_id):
         message = fetch(inbox, uid, "")
-        subject = str(message.get("Subject", ""))[:300]
-        added, cost = asyncio.run(
-            ask_agent(sender, subject, str(message.get("Date", "")), body_of(message))
-        )
+        try:
+            subject = str(message.get("Subject", ""))[:300]
+            added, cost = asyncio.run(
+                ask_agent(sender, subject, str(message.get("Date", "")), body_of(message))
+            )
+        except Exception as error:
+            attempt = note_failure(email_id)
+            log(f"Couldn't handle an email (try {attempt} of {MAX_ATTEMPTS}): {type(error).__name__}: {error}")
+            return None
         task_store.remember_email(email_id)
-        log(f'"{subject}": {added or "no"} task(s) added (${cost:.4f})')
+        name = f'"{subject}"' if show_subjects else "An email"
+        log(f'{name}: {added or "no"} task(s) added (${cost:.4f})')
     inbox.uid("store", uid, "+FLAGS", r"(\Seen)")  # mark as read
     return added
 
 
+def find_unread(inbox, senders):
+    """Unread emails from approved senders, oldest first.
+
+    Gmail does the filtering, so any amount of other mail can't get in the way.
+    """
+    found = set()
+    for sender in senders:
+        _, data = inbox.uid("search", None, "UNSEEN", "FROM", f'"{sender}"')
+        found.update((data[0] or b"").decode().split())
+    return sorted(found - ignored, key=int)
+
+
 def check_inbox():
-    """Look at the unread emails once. Returns the number of tasks added."""
+    """Look at the unread emails once. Returns (tasks added, emails that failed),
+    or None if another program is reading the inbox right now."""
     address, password, senders = settings()
-    inbox = open_inbox(address, password)
-    added = 0
-    try:
-        _, data = inbox.uid("search", None, "UNSEEN")
-        waiting = [uid for uid in data[0].decode().split() if uid not in ignored]
-        for uid in waiting[:MAX_EMAILS_PER_CHECK]:
-            try:
-                added += handle(inbox, uid, senders)
-            except (OSError, imaplib.IMAP4.abort):
-                raise  # the connection is gone, so the other emails would fail too
-            except Exception as error:
-                attempts[uid] = attempts.get(uid, 0) + 1
-                log(f"Couldn't handle an email (try {attempts[uid]}): {type(error).__name__}: {error}")
-                if attempts[uid] >= MAX_ATTEMPTS:
-                    ignored.add(uid)
-    finally:
+    with task_store.email_lock() as our_turn:
+        if not our_turn:
+            return None
+        inbox = open_inbox(address, password)
+        added = failed = 0
         try:
-            inbox.logout()
-        except (OSError, imaplib.IMAP4.error):
-            pass
-    return added
+            for uid in find_unread(inbox, senders)[:MAX_EMAILS_PER_CHECK]:
+                result = handle(inbox, uid, senders)
+                if result is None:
+                    failed += 1
+                else:
+                    added += result
+        finally:
+            try:
+                inbox.logout()
+            except (OSError, imaplib.IMAP4.error):
+                pass
+    return added, failed
+
+
+# --- Checking from the chat ---------------------------------------------------------
+
+_chat_turn = threading.Lock()
+_last_chat_check = None
+
+
+def _check_once_for_chat():
+    global _last_chat_check
+    if not _chat_turn.acquire(blocking=False):
+        return "Emails are still being read. Any new tasks will show up shortly."
+    try:
+        now = time.monotonic()
+        if _last_chat_check is not None and now - _last_chat_check < CHAT_CHECK_GAP:
+            return ""
+        _last_chat_check = now
+        result = check_inbox()
+    except SettingsError as error:
+        return f"Email couldn't be checked: {error}"
+    except Exception as error:
+        log(f"Couldn't check the inbox: {type(error).__name__}: {error}")
+        return "Email couldn't be checked just now."
+    finally:
+        _chat_turn.release()
+    if result is None:
+        return "Emails are being read by another program. Any new tasks will show up shortly."
+    added, failed = result
+    notes = []
+    if added:
+        notes.append(f"{added} new task(s) were just added from email.")
+    if failed:
+        notes.append(f"{failed} email(s) couldn't be read.")
+    return " ".join(notes)
+
+
+async def check_for_chat():
+    """Check the inbox before the chat shows the list. Returns a short note, or "".
+
+    The note never contains any text from an email. The chat agent can delete
+    tasks, so emails are only ever read by the add-only agent above.
+    """
+    if not os.environ.get("EMAIL_ADDRESS", "").strip():
+        return ""  # email isn't set up
+    try:
+        # On its own thread, because it waits for Gmail and runs another agent.
+        return await asyncio.wait_for(
+            asyncio.to_thread(_check_once_for_chat), CHAT_CHECK_LIMIT
+        )
+    except TimeoutError:
+        return "Emails are still being read. Any new tasks will show up shortly."
 
 
 def main():
+    global show_subjects
+    show_subjects = True
     once = "--once" in sys.argv[1:]
     try:
         address, _, senders = settings()
         log(f"Watching {address} for emails from {len(senders)} approved sender(s). Ctrl+C stops.")
         while True:
             try:
-                added = check_inbox()
+                result = check_inbox()
                 if once:
-                    log(f"Finished: {added} task(s) added.")
-            except (OSError, imaplib.IMAP4.error) as error:
-                log(f"Couldn't check the inbox: {error}")
+                    log("Another program is reading the inbox." if result is None
+                        else f"Finished: {result[0]} task(s) added.")
+            except SettingsError:
+                raise
+            except Exception as error:  # Gmail or the database; try again later
+                log(f"Couldn't check the inbox: {type(error).__name__}: {error}")
                 if once:
                     sys.exit(1)
             if once:

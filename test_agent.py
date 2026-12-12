@@ -24,6 +24,7 @@ def main():
     # Never touch the real database: without DATABASE_URL, task_store uses a
     # JSON file instead. (agent.py loaded .env when it was imported above.)
     os.environ.pop("DATABASE_URL", None)
+    os.environ.pop("EMAIL_ADDRESS", None)  # nor the real inbox
     assert not task_store.using_database()
 
     with tempfile.TemporaryDirectory() as folder:
