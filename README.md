@@ -142,6 +142,28 @@ These files may appear while it runs. Neither is committed:
 - `agent_log.txt` lists every tool call the agent made, so you can see
   what it did.
 
+## Put the chat page on Render
+
+Create a **Web Service** on [Render](https://render.com/) from this GitHub
+repository, with:
+
+| Setting | Value |
+|---|---|
+| Build command | `pip install -r requirements.txt` |
+| Start command | `gunicorn web:app` (settings are in `gunicorn.conf.py`) |
+
+and these environment variables:
+
+| Variable | What to put |
+|---|---|
+| `ANTHROPIC_API_KEY` | Your Claude API key |
+| `APP_PASSWORD` | A password of your choice. The page asks for it before anything else |
+| `SECRET_KEY` | Any long random text. It signs the login cookie |
+| `DATABASE_URL` | Optional. Your Postgres database's URL; without it, tasks go in a file that Render wipes on every restart |
+
+`web.py` refuses to start on Render without `APP_PASSWORD`, because
+otherwise anyone who found the address could use your API credit.
+
 ## Cost and safety
 
 - **Cost:** each request shows its number of steps and its cost.
@@ -165,6 +187,8 @@ These files may appear while it runs. Neither is committed:
 | File | What it does |
 |---|---|
 | [agent.py](agent.py) | The agent: model, instructions, tools, guardrails, chat loop |
+| [gunicorn.conf.py](gunicorn.conf.py) | Web server settings for Render (one worker, longer timeout) |
+| [templates/login.html](templates/login.html) | The password page, used when `APP_PASSWORD` is set |
 | [web.py](web.py) | The chat page: a small Flask app around the same agent |
 | [templates/chat.html](templates/chat.html) | The chat window itself (HTML, CSS and a little JavaScript) |
 | [test_web.py](test_web.py) | Tests for the chat page, without calling Claude |

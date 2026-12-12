@@ -3,15 +3,30 @@
 Run with:  python web.py   then open http://127.0.0.1:5001
 
 It's the same agent as agent.py (same model, instructions, tools and
-guardrails); only the way you talk to it changes. The page only works on
-this computer: it listens on 127.0.0.1, which other machines can't reach.
+guardrails); only the way you talk to it changes.
+
+On your computer it listens on 127.0.0.1, which other machines can't reach,
+so no password is needed. On Render (or anywhere public) set APP_PASSWORD
+and SECRET_KEY, and the page asks for the password before anything else.
 """
 
 import asyncio
 import atexit
+import hmac
+import os
 import threading
+import time
 
-from flask import Flask, abort, jsonify, render_template, request
+from flask import (
+    Flask,
+    abort,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 from claude_agent_sdk import (
     AssistantMessage,
@@ -24,7 +39,8 @@ from claude_agent_sdk import (
 import agent  # the agent's settings; importing it also loads .env
 
 HOST = "127.0.0.1"
-PORT = 5001  # flask-hello uses 5000, so both can run at once
+# flask-hello uses 5000, so both can run at once. Render sets PORT itself.
+PORT = int(os.environ.get("PORT", 5001))
 MAX_MESSAGE_LENGTH = 2000
 
 
@@ -104,20 +120,68 @@ class AgentRunner:
 runner = AgentRunner()
 atexit.register(runner._close_quietly)
 
+# --- Settings for running in public -------------------------------------------
+# Render sets RENDER=true and RENDER_EXTERNAL_HOSTNAME (the site's address)
+# by itself. APP_PASSWORD and SECRET_KEY are yours to set in its dashboard.
+ON_RENDER = bool(os.environ.get("RENDER"))
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+if ON_RENDER and not APP_PASSWORD:
+    # Without a password anyone could use the agent and spend your credit.
+    raise RuntimeError("Set APP_PASSWORD before running this on the internet.")
+
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.add(os.environ["RENDER_EXTERNAL_HOSTNAME"])
+
 app = Flask(__name__)
+# SECRET_KEY signs the login cookie. A random one each start is fine locally;
+# on Render set your own, or every restart would log you out.
+app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
+app.config["SESSION_COOKIE_SECURE"] = ON_RENDER  # cookie only over https
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 
 @app.before_request
-def only_this_computer():
+def check_request():
     # Refuse requests addressed to any other name. This stops a trick called
-    # DNS rebinding, where a web page you visit pretends to be 127.0.0.1.
-    if request.host not in {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}:
+    # DNS rebinding, where a web page you visit pretends to be this site.
+    if request.host not in ALLOWED_HOSTS:
         abort(403)
+    # With a password set, everything except the login page needs it.
+    if APP_PASSWORD and not session.get("logged_in") and request.endpoint != "login":
+        if request.method == "GET":
+            return redirect(url_for("login"))
+        return jsonify(error="Please log in again."), 401
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not APP_PASSWORD:
+        return redirect(url_for("chat_page"))
+    error = None
+    if request.method == "POST":
+        typed = request.form.get("password", "")
+        # compare_digest takes the same time for any wrong password, so the
+        # timing doesn't give away how close a guess was.
+        if hmac.compare_digest(typed.encode(), APP_PASSWORD.encode()):
+            session.clear()
+            session["logged_in"] = True
+            session.permanent = True
+            return redirect(url_for("chat_page"))
+        time.sleep(1)  # slows down anyone trying passwords one after another
+        error = "That password isn't right."
+    return render_template("login.html", error=error)
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.get("/")
 def chat_page():
-    return render_template("chat.html", model=agent.MODEL)
+    return render_template("chat.html", model=agent.MODEL, show_logout=bool(APP_PASSWORD))
 
 
 @app.post("/chat")

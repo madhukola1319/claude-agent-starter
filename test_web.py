@@ -46,6 +46,30 @@ def main():
     assert evil.status_code == 403
     assert len(asked) == 2  # the agent was never asked
 
+    # With a password set (as on Render), nothing works until you log in
+    web.APP_PASSWORD = "open sesame"
+    web.time.sleep = lambda seconds: None  # skip the wrong-password pause
+    locked = web.app.test_client()
+    page = locked.get("/", **LOCAL)
+    assert page.status_code == 302 and page.headers["Location"].endswith("/login")
+    blocked = locked.post("/chat", json={"message": "hi"}, **LOCAL)
+    assert blocked.status_code == 401
+    wrong = locked.post("/login", data={"password": "guess"}, **LOCAL)
+    assert wrong.status_code == 200 and b"That password isn" in wrong.data
+    assert locked.get("/", **LOCAL).status_code == 302
+    right = locked.post("/login", data={"password": "open sesame"}, **LOCAL)
+    assert right.status_code == 302
+    page = locked.get("/", **LOCAL)
+    assert page.status_code == 200 and b"Log out" in page.data
+    assert locked.post("/chat", json={"message": "hi"}, **LOCAL).status_code == 200
+    locked.post("/logout", **LOCAL)
+    assert locked.post("/chat", json={"message": "hi"}, **LOCAL).status_code == 401
+    assert asked.count("hi") == 1  # only the logged-in message reached the agent
+
+    # Without a password (on your computer) there's no login page or Log out button
+    web.APP_PASSWORD = ""
+    assert b"Log out" not in client.get("/", **LOCAL).data
+
     print("All web checks passed.")
 
 
