@@ -11,6 +11,10 @@ LOCAL = {"base_url": f"http://127.0.0.1:{web.PORT}"}
 def main():
     client = web.app.test_client()
 
+    # Loading web.py must not start the agent's thread. Render's gunicorn loads
+    # the app and then forks, and a thread started before the fork is lost.
+    assert web.runner.loop is None
+
     # A stand-in for the agent, so no real request is made.
     asked = []
 

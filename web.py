@@ -57,15 +57,22 @@ class AgentRunner:
     So the agent lives in its own event loop on a background thread, and
     each chat message is handed over to that loop. The lock makes messages
     take turns, as they would in the terminal.
+
+    The thread starts with the first message, not when this file is loaded.
+    Render runs gunicorn with --preload, which loads the app and then copies
+    (forks) the process to make the worker. Threads aren't copied, so one
+    started any earlier would be missing and every message would hang.
     """
 
     def __init__(self):
-        self.loop = asyncio.new_event_loop()
-        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.loop = None
         self.client = None
         self.lock = threading.Lock()
 
     def _run(self, coroutine, timeout):
+        if self.loop is None:
+            self.loop = asyncio.new_event_loop()
+            threading.Thread(target=self.loop.run_forever, daemon=True).start()
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout)
 
     async def _ask(self, text):
@@ -132,6 +139,8 @@ class AgentRunner:
             self._close_quietly()
 
     def _close_quietly(self):
+        if self.client is None:
+            return  # nothing was started, so there's nothing to close
         try:
             self._run(self._close(), timeout=30)
         except Exception:
