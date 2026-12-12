@@ -46,7 +46,11 @@ def _connect():
     from psycopg.rows import dict_row
 
     global _table_ready
-    conn = psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+    # Give up after 10 seconds, so a wrong or unreachable address gives an
+    # error instead of freezing the agent.
+    conn = psycopg.connect(
+        os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=10
+    )
     if not _table_ready:
         conn.execute(CREATE_TABLE)
         conn.commit()

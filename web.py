@@ -12,6 +12,7 @@ and SECRET_KEY, and the page asks for the password before anything else.
 
 import asyncio
 import atexit
+import dataclasses
 import hmac
 import os
 import threading
@@ -44,6 +45,11 @@ PORT = int(os.environ.get("PORT", 5001))
 MAX_MESSAGE_LENGTH = 2000
 
 
+def log(text):
+    """Write a progress line to the server log (on Render: the Logs page)."""
+    print(f"[agent] {text}", flush=True)
+
+
 class AgentRunner:
     """Keeps one conversation with the agent open between web requests.
 
@@ -63,13 +69,27 @@ class AgentRunner:
         return asyncio.run_coroutine_threadsafe(coroutine, self.loop).result(timeout)
 
     async def _ask(self, text):
+        # The log shows each step and its time, so a slow or stuck reply can be
+        # traced. It never includes what you typed or what the agent said.
+        start = time.monotonic()
+
+        def step(what):
+            log(f"{time.monotonic() - start:6.1f}s  {what}")
+
         if self.client is None:
-            self.client = ClaudeSDKClient(options=agent.options)
+            step("starting the engine")
+            options = dataclasses.replace(
+                agent.options, stderr=lambda line: log(f"engine: {line}")
+            )
+            self.client = ClaudeSDKClient(options=options)
             await self.client.connect()
+            step("engine ready")
         await self.client.query(text)
+        step("message sent")
 
         texts, tools, result = [], [], None
         async for message in self.client.receive_response():
+            step(f"received {type(message).__name__}")
             if isinstance(message, AssistantMessage):
                 for block in message.content:
                     if isinstance(block, TextBlock):
@@ -77,6 +97,7 @@ class AgentRunner:
                     elif isinstance(block, ToolUseBlock):
                         name = block.name.removeprefix("mcp__tasks__")
                         tools.append({"name": name, "input": block.input})
+                        step(f"using tool {name}")
             elif isinstance(message, ResultMessage):
                 result = message
 
@@ -196,6 +217,9 @@ def chat():
         return jsonify(error=f"Please keep messages under {MAX_MESSAGE_LENGTH} characters."), 400
     try:
         return jsonify(runner.ask(text.strip()))
+    except TimeoutError:
+        app.logger.exception("The agent took too long")
+        return jsonify(error="The agent took too long to answer. Please try again."), 504
     except Exception as error:
         app.logger.exception("The agent failed")
         return jsonify(error=f"Something went wrong: {error}"), 500
