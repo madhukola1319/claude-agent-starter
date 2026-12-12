@@ -3,6 +3,7 @@
 
 # Your own data
 tasks.json
+handled_emails.json
 agent_log.txt
 
 # Python

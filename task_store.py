@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS agent.tasks (
     done       boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS agent.handled_emails (
+    email_id   text PRIMARY KEY,
+    handled_at timestamptz NOT NULL DEFAULT now()
+);
 """
 
 
@@ -173,6 +177,43 @@ def due_soon(days=3, today=None):
         if (date.fromisoformat(task["due"]) - today).days <= days:
             soon.append(task)
     return sorted(soon, key=lambda t: t["due"])
+
+
+# --- Emails already handled (used by email_watcher.py) --------------------------
+
+def _emails_file():
+    return TASKS_FILE.with_name("handled_emails.json")
+
+
+def _load_email_ids():
+    path = _emails_file()
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def email_seen(email_id):
+    """Has this email been handled before?"""
+    if using_database():
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM agent.handled_emails WHERE email_id = %s", (email_id,)
+            ).fetchone()
+        return row is not None
+    return email_id in _load_email_ids()
+
+
+def remember_email(email_id):
+    """Note that an email has been handled. Only its ID is kept, not its text."""
+    if using_database():
+        with _connect() as conn:
+            conn.execute(
+                "INSERT INTO agent.handled_emails (email_id) VALUES (%s) "
+                "ON CONFLICT DO NOTHING",
+                (email_id,),
+            )
+    else:
+        _emails_file().write_text(
+            json.dumps(_load_email_ids() + [email_id]), encoding="utf-8"
+        )
 
 
 def describe(tasks):

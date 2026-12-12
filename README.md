@@ -142,6 +142,27 @@ These files may appear while it runs. Neither is committed:
 - `agent_log.txt` lists every tool call the agent made, so you can see
   what it did.
 
+## Add tasks by email
+
+`email_watcher.py` checks a Gmail inbox every 2 minutes. When an approved
+sender asks for a task, it adds it to the list and marks the email as read.
+Emails that are already read are skipped.
+
+1. Use a separate Gmail account, with 2-Step Verification turned on.
+2. Create an [app password](https://myaccount.google.com/apppasswords) for it.
+3. Fill in `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD` and `EMAIL_ALLOWED_SENDERS`
+   in `.env`.
+
+```powershell
+python email_watcher.py          # keep checking; stop it with Ctrl+C
+python email_watcher.py --once   # check once and stop
+python test_email.py             # offline tests (no password or API key needed)
+```
+
+Anyone can send an email, so only approved senders are read, and only when
+Gmail confirms the email really came from them. The agent that reads emails can
+add tasks (at most 5 per email) but can't see, complete or delete any.
+
 ## Put the chat page on Render
 
 Create a **Web Service** on [Render](https://render.com/) from this GitHub
@@ -192,5 +213,7 @@ otherwise anyone who found the address could use your API credit.
 | [web.py](web.py) | The chat page: a small Flask app around the same agent |
 | [templates/chat.html](templates/chat.html) | The chat window itself (HTML, CSS and a little JavaScript) |
 | [test_web.py](test_web.py) | Tests for the chat page, without calling Claude |
+| [email_watcher.py](email_watcher.py) | Watches an inbox and adds the tasks that approved senders ask for |
+| [test_email.py](test_email.py) | Tests for the email watcher, without Gmail or Claude |
 | [task_store.py](task_store.py) | Plain Python that saves the list. No AI in here |
 | [test_agent.py](test_agent.py) | Tests for the tools and guardrail, without calling Claude |
