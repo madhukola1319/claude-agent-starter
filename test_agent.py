@@ -85,6 +85,15 @@ def main():
         log = agent.LOG_FILE.read_text(encoding="utf-8")
         assert "mcp__tasks__list_tasks" in log and "Bash" in log
 
+        # The date is worked out for each message, not once at startup
+        from unittest.mock import patch
+        for day, expected in [(date(2026, 12, 31), "Thursday 31 December 2026 (2026-12-31)"),
+                              (date(2027, 1, 1), "Friday 01 January 2027 (2027-01-01)")]:
+            with patch.object(agent, "today", lambda: day):
+                added = run(agent.add_todays_date({}, None, None))
+            assert expected in added["hookSpecificOutput"]["additionalContext"], added
+        assert "UserPromptSubmit" in agent.options.hooks
+
         # Settings
         assert agent.options.tools == []
         assert agent.options.allowed_tools == agent.OUR_TOOLS

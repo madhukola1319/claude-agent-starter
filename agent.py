@@ -41,10 +41,12 @@ load_dotenv()  # reads ANTHROPIC_API_KEY from .env (the SDK doesn't do this itse
 #    For harder jobs, try "claude-sonnet-5-5" or "claude-opus-5-5" (they cost more).
 MODEL = "claude-haiku-5-5"
 
-# 2. The instructions. Today's date is included so "tomorrow" or "Friday"
-#    can be turned into a real date.
-SYSTEM_PROMPT = f"""You are a friendly to-do list assistant.
-Today is {date.today():%A %d %B %Y} ({date.today().isoformat()}).
+# 2. The instructions. Today's date isn't written here, because this text is
+#    fixed when the program starts and the web version can run for days.
+#    add_todays_date (below) sends the date with every message instead.
+SYSTEM_PROMPT = """You are a friendly to-do list assistant.
+Each message comes with today's date. If the date changes during the
+conversation, go by the newest one.
 
 - Use your tools to add, list, complete and delete tasks. Never invent tasks.
 - When you show tasks, always use their real task numbers from the tools,
@@ -172,13 +174,34 @@ async def guard_and_log(input_data, tool_use_id, context):
     }
 
 
+# Hooks can also add information. This one runs each time you send a message
+# and tells the agent today's date, so "tomorrow" or "Friday" can be turned
+# into a real date, even in a conversation that runs past midnight.
+
+def today():
+    return date.today()
+
+
+async def add_todays_date(input_data, tool_use_id, context):
+    day = today()
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": f"Today is {day:%A %d %B %Y} ({day.isoformat()}).",
+        }
+    }
+
+
 options = ClaudeAgentOptions(
     model=MODEL,
     system_prompt=SYSTEM_PROMPT,
     tools=[],                  # no built-in tools: no files, no shell, no web
     mcp_servers={"tasks": task_server},
     allowed_tools=OUR_TOOLS,   # our tools run without asking each time
-    hooks={"PreToolUse": [HookMatcher(hooks=[guard_and_log])]},
+    hooks={
+        "PreToolUse": [HookMatcher(hooks=[guard_and_log])],
+        "UserPromptSubmit": [HookMatcher(hooks=[add_todays_date])],
+    },
     max_turns=10,              # at most 10 steps per request
     max_budget_usd=0.50,       # stop if one request would cost more than this
 )
