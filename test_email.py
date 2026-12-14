@@ -37,6 +37,7 @@ class FakeInbox:
     def uid(self, command, uid, *args):
         if command == "search":
             assert args[0:2] == ("UNSEEN", "FROM")
+            assert args[3:] == ("X-GM-RAW", '"-filename:pdf"')  # Gmail leaves out PDFs
             wanted = args[2].strip('"')
             return "OK", [" ".join(
                 u for u, m in self.messages.items()
@@ -74,6 +75,28 @@ def check_senders():
     assert watcher.sender_of(make(sender="Me <ME@Example.com>")) == ME
     assert watcher.sender_of(make(sender=f"{ME}, other@evil.com")) is None
     assert watcher.sender_of(make(sender=f'"{ME}" <other@evil.com>')) == "other@evil.com"
+
+
+def check_pdfs():
+    """An email with a PDF is for the invoicing agent: never read by Claude, still unread."""
+    async def must_not_ask(*args):
+        raise AssertionError("the agent was shown an email with a PDF")
+
+    original, watcher.ask_agent = watcher.ask_agent, must_not_ask
+    try:
+        for kind, name in [("pdf", "invoice.pdf"), ("octet-stream", "INVOICE.PDF"), ("pdf", None)]:
+            message = make(msg_id="<pdf@x>")
+            message.add_attachment(b"%PDF-1.4", maintype="application", subtype=kind, filename=name)
+            inbox = FakeInbox([message])
+            watcher.ignored.clear()
+            assert watcher.handle(inbox, "1", {ME}) == 0
+            assert inbox.read == set() and watcher.ignored == {"1"}
+        photo = make()
+        photo.add_attachment(b"x", maintype="image", subtype="png", filename="photo.png")
+        assert not watcher.has_pdf(photo) and not watcher.has_pdf(make())
+    finally:
+        watcher.ask_agent = original
+        watcher.ignored.clear()
 
 
 def check_guard():
@@ -163,6 +186,7 @@ def main():
         assert watcher.settings() == ("test@example.com", "abcd", {ME})
         check_senders()
         check_guard()
+        check_pdfs()
         check_flow()
         check_chat()
 

@@ -147,7 +147,9 @@ These files may appear while it runs. Neither is committed:
 Ask the agent what's on your list or what's due, and it checks a Gmail inbox
 first (at most once a minute). When an approved sender has asked for a task, it's
 added to the list and the email is marked as read. Emails that are already read
-are skipped. Without `EMAIL_ADDRESS` in `.env`, nothing is checked.
+are skipped. Emails with a PDF attached are left unread for the
+[SAP invoicing agent](https://github.com/madhukola1319/sap-invoicing-custom-agent),
+which can share the inbox. Without `EMAIL_ADDRESS` in `.env`, nothing is checked.
 
 1. Use a separate Gmail account, with 2-Step Verification turned on.
 2. Create an [app password](https://myaccount.google.com/apppasswords) for it.

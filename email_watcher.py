@@ -15,6 +15,9 @@ Anyone can send an email, so emails are treated as untrusted:
   - Gmail must confirm the sender is genuine, because a From address is easy to fake.
   - The agent here has one tool, add_task. It can't see, complete or delete tasks.
   - One email can add at most MAX_TASKS_PER_EMAIL tasks.
+
+Emails with a PDF attached are left unread: the SAP invoicing agent shares this
+inbox, and those are for it.
 """
 
 import asyncio
@@ -165,6 +168,14 @@ def body_of(message):
     return re.sub(r"\n\s*\n+", "\n\n", text).strip()[:MAX_BODY_LENGTH]
 
 
+def has_pdf(message):
+    return any(
+        part.get_content_type() == "application/pdf"
+        or (part.get_filename() or "").lower().endswith(".pdf")
+        for part in message.walk()
+    )
+
+
 def id_of(message):
     """A short, unique ID, so that no email is handled twice."""
     unique = message.get("Message-ID") or f"{message.get('Date')}|{message.get('From')}|{message.get('Subject')}"
@@ -295,6 +306,10 @@ def handle(inbox, uid, senders):
     added = 0
     if not task_store.email_seen(email_id):
         message = fetch(inbox, uid, "")
+        if message is not None and has_pdf(message):  # in case Gmail's search missed it
+            ignored.add(uid)
+            log("Left an email with a PDF for the invoicing agent")
+            return 0
         try:
             subject = str(message.get("Subject", ""))[:300]
             added, cost = asyncio.run(
@@ -312,13 +327,14 @@ def handle(inbox, uid, senders):
 
 
 def find_unread(inbox, senders):
-    """Unread emails from approved senders, oldest first.
+    """Unread emails without a PDF from approved senders, oldest first.
 
     Gmail does the filtering, so any amount of other mail can't get in the way.
     """
     found = set()
     for sender in senders:
-        _, data = inbox.uid("search", None, "UNSEEN", "FROM", f'"{sender}"')
+        _, data = inbox.uid("search", None, "UNSEEN", "FROM", f'"{sender}"',
+                             "X-GM-RAW", '"-filename:pdf"')
         found.update((data[0] or b"").decode().split())
     return sorted(found - ignored, key=int)
 
